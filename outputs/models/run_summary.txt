@@ -1,0 +1,10 @@
+Time-series anomaly detection - run summary
+Series: machine temperature (22,695 rows) + EC2 CPU utilisation (4,032 rows), 5-minute spacing
+Labels: labelled anomaly windows shipped in data/anomaly_windows.csv (6 windows, 2,670 points, 9.99% of rows)
+Split: chronological, first 50% of each series train (13352 rows) / last 50% test (13353 rows), seed 42
+IsolationForest test: accuracy 0.8065, precision (anomaly) 0.2556, recall (anomaly) 0.4891, F1 0.3357
+Rolling z-score test: accuracy 0.8895, precision (anomaly) 0.1270, recall (anomaly) 0.0180, F1 0.0315
+RandomForest test: accuracy 0.8529, precision (anomaly) 0.3319, recall (anomaly) 0.4652, F1 0.3874
+Majority baseline (always predict normal) test accuracy: 0.9000, anomaly recall 0.0000
+Event recall (labelled windows in test half): IsolationForest 1.000, RandomForest 0.667
+Note: point-level precision is low because labelled windows are long (up to 2 days) and detectors flag only part of each window; event-level recall is the fairer read.

@@ -1,0 +1,3 @@
+series,anomaly_points,total_points,anomaly_pct
+ec2_cpu_utilization,402,4032,9.97
+machine_temperature,2268,22695,9.99

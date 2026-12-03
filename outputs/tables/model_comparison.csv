@@ -1,0 +1,5 @@
+method,test_n,anomaly_n,accuracy,precision_anomaly,recall_anomaly,f1_anomaly
+IsolationForest,13353,1335,0.8065,0.2556,0.4891,0.3357
+Rolling z-score,13353,1335,0.8895,0.127,0.018,0.0315
+RandomForest,13353,1335,0.8529,0.3319,0.4652,0.3874
+Majority baseline (always normal),13353,1335,0.9,0.0,0.0,0.0

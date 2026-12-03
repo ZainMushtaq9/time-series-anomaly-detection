@@ -1,0 +1,5 @@
+,value,abs_diff,roll_std_12,is_anomaly
+value,1.0,-0.44,-0.446,-0.309
+abs_diff,-0.44,1.0,0.51,0.027
+roll_std_12,-0.446,0.51,1.0,0.107
+is_anomaly,-0.309,0.027,0.107,1.0

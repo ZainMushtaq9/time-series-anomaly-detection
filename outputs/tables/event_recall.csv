@@ -1,0 +1,4 @@
+series,window_start,window_end,points_in_test,iso_flagged_points,iso_event_detected,rf_flagged_points,rf_event_detected
+ec2_cpu_utilization,2014-02-24 10:17:00,2014-02-25 02:57:00,201,141,1,0,0
+machine_temperature,2014-01-27 14:20:00,2014-01-29 13:30:00,567,60,1,255,1
+machine_temperature,2014-02-07 14:55:00,2014-02-09 14:05:00,567,452,1,366,1

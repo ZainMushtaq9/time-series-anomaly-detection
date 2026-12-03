@@ -1,0 +1,4 @@
+method,average_precision
+IsolationForest,0.2278
+Rolling z-score,0.1247
+RandomForest,0.2986

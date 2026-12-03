@@ -1,0 +1,5 @@
+series,is_anomaly,count,mean,std,max
+ec2_cpu_utilization,0,3618,0.774,0.593,3.743
+ec2_cpu_utilization,1,402,0.947,0.729,7.828
+machine_temperature,0,20415,1.088,0.889,6.624
+machine_temperature,1,2268,1.342,1.119,12.541

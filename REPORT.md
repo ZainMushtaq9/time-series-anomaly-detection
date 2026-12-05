@@ -1,216 +1,203 @@
-# Time-Series Anomaly Detection — Numenta Anomaly Benchmark (NAB)
-## Complete Report
-**Notebook:** `time-series-anomaly-detection.ipynb` (40 code cells, 0 markdown cells, executed end-to-end, no errors)
-**Date of this report:** 3 December 2026
-**Seed used everywhere:** 42
-**Method:** two real labelled series from the Numenta Anomaly Benchmark — a machine temperature series with a known system failure and an EC2 CPU utilisation series — with point-level labels built from the benchmark's labelled anomaly windows. Three detectors are compared on a chronological train/test split: IsolationForest on rolling features, a past-only rolling z-score detector, and a supervised RandomForest on the same features. No headline figure is stated beyond what the test set measured.
-**No-markdown rebuild (user rule):** the notebook is 40 code cells only (0 markdown cells), each EDA code cell starting with a short `print("EDA N")` line. It was executed end-to-end and the results below are the measured test-set numbers.
----
-## 1. Dataset and model
-| Item | Detail |
-|---|---|
-| Dataset used | Numenta Anomaly Benchmark (NAB) — 2 real series: machine temperature with a system failure (22,695 rows, Dec 2013–Feb 2014) and EC2 CPU utilisation (4,032 rows, Feb 2014), both at 5-minute spacing |
-| Labels | 6 labelled anomaly windows (4 machine-temperature, 2 EC2), 2,670 labelled anomaly points, 9.99% of all rows |
-| Models | IsolationForest (n_estimators=200, contamination = train anomaly rate), rolling z-score (past-only 1-day window, threshold = 99th percentile of train |z|), RandomForest (n_estimators=300, class_weight=balanced) |
-| Features (9) | value, 1-hour rolling mean/std, 1-day rolling mean/std, first difference, absolute first difference, deviation from 1-hour rolling median, 1-hour rolling range |
-| Split | Chronological: first 50% of each series = train (13,352 rows), last 50% = test (13,353 rows, 1,335 anomaly points) |
-**What the code does (by cell number in the downloaded file):**
-- **Cell 0:** imports, loads both series and the labelled anomaly windows, builds point labels (1 = inside a labelled window), prints row and anomaly counts.
-- **Cells 1–30:** EDA 1–30 (see §3).
-- **Cell 31:** rolling feature engineering (9 features per point), warm-up rows dropped.
-- **Cell 32:** chronological 50/50 split per series; majority baseline computed.
-- **Cell 33:** IsolationForest fit on train only, scored on test.
-- **Cell 34:** rolling z-score detector, past-only window, threshold from train.
-- **Cell 35:** supervised RandomForest on the same features.
-- **Cell 36:** model comparison table, confusion matrices, precision–recall curves.
-- **Cell 37:** event-level recall per labelled window in the test half.
-- **Cell 38:** RandomForest feature importance, anomaly-score distribution.
-- **Cell 39:** run summary written to `outputs/models/run_summary.txt`.
----
-## 2. Dataset
-| Item | Detail |
-|---|---|
-| Dataset | Numenta Anomaly Benchmark (NAB), real series |
-| Local copies in this repo | `data/machine_temperature_system_failure.csv` (22,695 rows, 732 KB), `data/ec2_cpu_utilization_5f5533.csv` (4,032 rows, 119 KB), `data/anomaly_windows.csv` (the 6 labelled windows) |
-| Rows | **26,727** (22,695 + 4,032); **26,705** after the rolling warm-up drop |
-| Columns | **timestamp, value** per series + `is_anomaly` (1 = inside a labelled window) |
-| Sampling | 5-minute spacing (median interval 5 minutes in both series) |
-| Labelled anomaly points | **2,670 (9.99%)** — machine temperature 2,268 (9.99%), EC2 CPU 402 (9.97%) |
-| Labelled windows | 6 — machine temperature: 10–12 Dec 2013, 15–17 Dec 2013, 27–29 Jan 2014, 7–9 Feb 2014; EC2: 18–19 Feb 2014, 24–25 Feb 2014 |
-| Missing values | **0** in every column |
-| Duplicated rows | 0; 0 duplicated timestamps per series |
-| Train / test split | Chronological 50/50 per series → train **13,352**, test **13,353** (test: 1,335 anomaly points, 12,018 normal) |
-### Series behaviour
-Machine temperature is a slow, smooth signal (lag-1 autocorrelation 0.997) that falls sharply during the failure windows: normal mean 88.36, anomaly mean 64.02, minimum 2.08 inside a window. EC2 CPU utilisation is noisy (lag-1 autocorrelation 0.304) and its anomalies are short upward spikes: normal mean 43.05, anomaly mean 43.69, maximum 68.09 inside a window vs 56.41 outside. The two series therefore test opposite failure shapes — a long level drop and brief spikes.
----
-## 3. EDA summary — 30 cells
-The notebook contains **exactly 30 EDA code cells**, each as a code cell only (no markdown heading — the notebook has 0 markdown cells). Each EDA code cell starts with a short `print("EDA N")` line so the numbering is visible from the code alone. Every cell produces a real output (table or chart).
-| # | EDA cell | What it shows | Key finding |
+# Time-Series Anomaly Detection
+
+## 1. Title
+
+**Time-Series Anomaly Detection on Real Telemetry: Machine Temperature and EC2 CPU Utilisation at 5-Minute Spacing**
+
+## 2. Abstract
+
+This project detects anomalies in two real 5-minute telemetry series — machine temperature with a known system failure and EC2 CPU utilisation — using labelled anomaly windows as ground truth. Nine trailing (past-only) rolling features are built from each series, and four detectors are compared on a chronological held-out test set: a supervised RandomForest, an unsupervised IsolationForest, a rolling z-score threshold detector, and a dummy classifier that always predicts "normal".
+
+The honest headline is the **anomaly-class F1 score, not accuracy**. The best detector, RandomForest, scores **anomaly F1 0.3708** (precision 0.3218, recall 0.4375, average precision 0.2754) on 13,375 held-out test rows. That is a modest score, and it is reported as such. Accuracy is misleading on this data: the dummy classifier that detects nothing scores the **highest accuracy of all (0.9002)**, above the best detector's 0.8518, simply because 90.02% of test rows are normal. The detector's value is that it finds real anomalies — 584 of 1,335 labelled anomaly points, and 2 of the 3 anomaly windows present in the test set — while the dummy finds none.
+
+## 3. Gap
+
+Point-wise anomaly detection on real telemetry is hard in a specific, measurable way that this project documents:
+
+- **Accuracy hides failure.** With ~90% of rows normal, a detector can score 0.9002 accuracy while detecting zero anomalies. Any evaluation that leads with accuracy on this kind of data is not measuring detection at all.
+- **A simple threshold barely works.** A rolling z-score detector (99th-percentile threshold of 3.857 on a 1-day rolling window) reaches only F1 0.0316 and recall 0.0180 — it flags 24 of 1,335 anomaly points. Single-point deviations do not characterise these failures.
+- **Window labels are noisy by construction.** The 6 labelled anomaly windows last 16 to 47 hours, and every point inside a window is labelled anomalous, including ordinary readings. A point-wise detector is therefore scored against labels that include many normal-looking points, which caps the F1 any point-wise method can reach on this labelling.
+- **Detectors behave differently per series.** The best overall detector, RandomForest, scores F1 0.3961 on the machine-temperature test rows but F1 0.0 on the EC2 test rows — it flags no EC2 anomaly point at all. A single headline number hides that split.
+
+## 4. Innovation
+
+The contribution here is methodological discipline, not a breakthrough claim — the numbers (best F1 0.3708) do not support a breakthrough claim:
+
+- **Leakage-free features.** All nine features are trailing (past-only) rolling windows — 1-hour and 1-day means, standard deviations, medians, ranges, and first differences — so no future information leaks into any row.
+- **Chronological evaluation, not a random shuffle.** The train/test split cuts each series at its midpoint in time (train 13,374 rows, test 13,375 rows), so the test set is genuinely future data relative to training. Cross-validation uses `TimeSeriesSplit` (3 folds) for the same reason.
+- **A dummy baseline that exposes the accuracy trap.** The always-normal dummy is scored alongside the real detectors, which is what makes the accuracy-vs-F1 gap visible instead of hidden.
+- **Two levels of evaluation.** Detectors are scored both point-wise (precision, recall, F1 on the anomaly class) and event-wise (an anomaly window counts as detected if at least one point inside it is flagged). RandomForest detects 2 of 3 test windows; IsolationForest detects 3 of 3.
+- **Supervised vs unsupervised vs threshold, head to head.** The same features and the same test set are used for RandomForest (supervised, `class_weight="balanced"`), IsolationForest (unsupervised, contamination set to the train anomaly rate 0.0998), and a rolling z-score threshold.
+
+## 5. Methodology
+
+1. **Load.** Two series are loaded from local CSV files — `machine_temperature_system_failure.csv` (22,695 rows) and `ec2_cpu_utilization_5f5533.csv` (4,032 rows) — plus `anomaly_windows.csv` (6 labelled windows). The notebook states the data source as the Numenta Anomaly Benchmark (NAB).
+2. **Label.** Every timestamp inside a labelled window is marked `is_anomaly = 1`; all other rows are 0. This gives 2,670 labelled anomaly points, 9.99% of the 26,727 combined rows.
+3. **Explore.** Per-series distributions, missing values (0), exact duplicates (0 in the combined frame), date ranges, 5-minute spacing, daily means, and first-difference statistics are checked before modelling.
+4. **Feature engineering.** Nine trailing features per row: `value`, 1-hour rolling mean/std, 1-day rolling mean/std, first difference, absolute first difference, deviation from the 1-hour rolling median, and 1-hour rolling range. Rolling windows use 12 steps (1 hour) and 288 steps (1 day) at 5-minute spacing.
+5. **Clean.** The feature frame has 26,751 rows with 24 exact duplicate rows and 2 rows with NaN features from the first-difference warm-up. The 2 NaN rows are dropped, leaving 26,749 rows with 0 missing values.
+6. **Split.** Chronological split at the midpoint of each series: train 13,374 rows (1,335 anomaly points, 9.98%), test 13,375 rows (1,335 anomaly points, 9.98%).
+7. **Baselines.** Dummy classifier (`most_frequent`, always normal) and rolling z-score (threshold = 99th percentile of |z| on train, 3.857; test z-scores use a 1-day rolling window carried over from train).
+8. **Detectors.** IsolationForest (200 trees, contamination 0.0998, `random_state=42`) and RandomForest (300 trees, `class_weight="balanced"`, `random_state=42`).
+9. **Validation.** `TimeSeriesSplit` with 3 folds on the training set, scored by F1, for the RandomForest only.
+10. **Evaluation.** Accuracy, precision, recall, F1, and average precision on the anomaly class; confusion matrices; a per-series breakdown; event-level recall per anomaly window; feature importances; and a final 3-row prediction demo.
+
+## 6. Dataset
+
+| Series | Rows | Date range | Mean | Std | Min | Max |
+|---|---|---|---|---|---|---|
+| Machine temperature | 22,695 | 2013-12-02 21:15 to 2014-02-19 15:25 | 85.93 | 13.75 | 2.08 | 108.51 |
+| EC2 CPU utilisation | 4,032 | 2014-02-14 14:27 to 2014-02-28 14:22 | 43.11 | 4.30 | 34.77 | 68.09 |
+| **Combined** | **26,727** | — | — | — | — | — |
+
+- **Spacing:** 5 minutes (median) in both series.
+- **Missing values:** 0 in every column. **Exact duplicate rows:** 0 in the combined frame.
+- **Labelled anomaly windows (6):**
+
+| Series | Window start | Window end | Labelled points |
 |---|---|---|---|
-| 1 | Dataset shape, columns and data types | Shape, columns, dtypes | 26,727 rows × 4 columns (timestamp, value, series, is_anomaly) |
-| 2 | First 10 rows | `head(10)` | Real 5-minute readings from Dec 2013 |
-| 3 | Last 10 rows | `tail(10)` | Series end Feb 2014, no truncation artefacts |
-| 4 | Value summary by series | Descriptive statistics | Machine temp mean 85.93, EC2 mean 43.11 |
-| 5 | Anomaly share per series | Counts, % and bar chart | 9.99% and 9.97% labelled anomaly points |
-| 6 | Missing values and duplicates | Literal NaNs and duplicate counts | 0 missing, 0 duplicates, 0 duplicate timestamps |
-| 7 | Machine temperature histogram | Value distribution | Broad, roughly flat between 70 and 100 |
-| 8 | EC2 CPU histogram | Value distribution | Tight bell around 43, right tail to 68 |
-| 9 | Time coverage | Start, end, span, interval | Machine temp 79.7 days, EC2 14.0 days, both 5-minute spacing |
-| 10 | Machine temperature daily mean | Daily line chart | Slow drift down from ~87 to ~84, then back up |
-| 11 | EC2 CPU daily mean | Daily line chart | Flat around 43 every day, no trend |
-| 12 | Rolling mean (1-day) | Line chart with rolling mean | Rolling mean tracks the slow drift, not the spikes |
-| 13 | Labelled windows table | Window starts, ends, durations | 6 windows, 16.7–47.5 hours each |
-| 14 | Value stats by flag | Mean/std/min/max, normal vs anomaly | Machine temp anomaly mean 64.02 vs normal 88.36; EC2 almost unchanged (43.69 vs 43.05) |
-| 15 | Autocorrelation | Lags 1, 12, 288 | Machine temp lag-1 0.997 (very smooth); EC2 lag-1 0.304 (noisy) |
-| 16 | Hour-of-day profile, machine temp | Mean by hour + bar chart | Gentle daily cycle, 83.6 at 11:00 to 87.6 at 00:00 |
-| 17 | Hour-of-day profile, EC2 | Mean by hour + bar chart | Almost flat, 42.8–43.6 across the day |
-| 18 | Day-of-week means | Table + bar chart | Machine temp highest Wednesday (89.5), lowest Monday (81.0); EC2 lowest Thursday (40.9) |
-| 19 | Value distribution by flag | Overlaid histograms | Machine temp anomaly mass sits far below normal; EC2 anomaly mass overlaps normal almost fully |
-| 20 | Correlation heatmap | Value, abs difference, rolling std, flag | Rolling std correlates most with the flag; raw value barely does |
-| 21 | Gaps between windows | Days between consecutive windows | Machine temp gaps 3.5, 40.9, 9.1 days; EC2 gap 5.1 days |
-| 22 | Monthly means | Table | Machine temp Dec 86.79, Jan 84.67, Feb 86.67; EC2 Feb 43.11 |
-| 23 | Machine temperature daily max | Daily line chart | Daily max stays near 100 except inside failure windows |
-| 24 | Absolute first-difference distribution | Histogram | EC2 jumps average 3.77 per step, machine temp only 0.84 |
-| 25 | First-difference stats by flag | Mean/std/max by flag | Anomaly steps are only slightly larger than normal steps on both series |
-| 26 | Rolling z-score by flag | Mean/std/max of |z| by flag | Mean |z| 1.34 (anomaly) vs 1.09 (normal) on machine temp — a weak separation |
-| 27 | Anomaly points by month | Table + bar chart | Machine temp anomalies in Dec, Jan, Feb; EC2 only in Feb |
-| 28 | Value quantiles | 1–99% quantiles per series | Machine temp 1% = 43.9, 99% = 103.6; EC2 1% = 35.6, 99% = 55.5 |
-| 29 | Lag-1 scatter | Value vs next value (1,500 sampled points) | Machine temp hugs the diagonal; EC2 is a diffuse cloud |
-| 30 | EDA summary table | Rows, anomaly share, mean, std per series | Both series ~10% labelled anomalies; machine temp std 13.75, EC2 std 4.30 |
-**Main EDA conclusions:** the two series fail in opposite ways — machine temperature drops and stays low for 1–2 days, EC2 spikes briefly upward. Raw value alone separates the machine-temperature failure (EDA 14, 19) but not the EC2 spikes, so rolling features carry the detection. Consecutive readings are nearly identical for machine temperature (lag-1 autocorrelation 0.997) and nearly unrelated for EC2 (0.304), which is why the same detector behaves differently on the two series.
----
-## 4. Models
-| Step | Settings |
-|---|---|
-| Features | 9 rolling / difference features (§1), computed per series on 5-minute readings |
-| Labels | 1 = timestamp inside a labelled anomaly window, 0 = outside |
-| Train / test split | Chronological 50/50 per series, seed 42 → train 13,352, test 13,353 |
-| IsolationForest | `n_estimators=200, contamination=train anomaly rate (0.0999), random_state=42`, fit on train features only |
-| Rolling z-score | Past-only 1-day (288-step) rolling mean/std, threshold = 99th percentile of |z| on train |
-| RandomForest | `n_estimators=300, random_state=42, class_weight=balanced`, trained on train labels |
----
-## 5. Results — anomaly class, test set n=13,353 (1,335 anomaly points)
-"Verified" is what this project measured by running the code (chronological test half, seed 42). **The verified result: the supervised RandomForest is the best detector (F1 0.3874), the unsupervised IsolationForest is close behind (F1 0.3357), and the rolling z-score detector fails (F1 0.0315).**
-| Method | Accuracy | Precision (anomaly) | Recall (anomaly) | F1 (anomaly) | Avg precision |
-|---|---|---|---|---|---|
-| RandomForest | 0.8529 | **0.3319** | 0.4652 | **0.3874** | **0.2986** |
-| IsolationForest | 0.8065 | 0.2556 | **0.4891** | 0.3357 | 0.2278 |
-| Rolling z-score | 0.8895 | 0.1270 | 0.0180 | 0.0315 | 0.1247 |
-| Majority baseline (always predict normal) | **0.9000** | 0.0000 | 0.0000 | 0.0000 | — |
-Full table: `outputs/tables/model_comparison.csv`. Precision–recall table: `outputs/tables/pr_auc.csv`.
-**Read plainly:** point-level accuracy is misleading here — the always-normal baseline scores the highest accuracy (0.9000) while detecting nothing, because 90% of test points are normal. Precision and recall on the anomaly class are the honest measures, and on those the best detector (RandomForest) still only reaches precision 0.3319 and recall 0.4652: about two of every three flagged points are false alarms, and over half of the labelled anomaly points are missed. The rolling z-score detector is a clear failure (recall 0.0180): its 1-day baseline adapts to the long failure windows, so the sustained level drop stops looking anomalous after the first hours. No detector here is good enough to trust on its own; the honest headline is a modest F1 of 0.39, not a high accuracy.
----
-## 6. Model validation
-### 6.1 Confusion matrices (test set, n=13,353; rows = true, columns = predicted)
-| | Predicted normal | Predicted anomaly |
-|---|---|---|
-| **IsolationForest — true normal** | 10,116 | 1,902 |
-| **IsolationForest — true anomaly** | 682 | 653 |
-| **RandomForest — true normal** | 10,768 | 1,250 |
-| **RandomForest — true anomaly** | 714 | 621 |
-Chart: `outputs/figures/confusion_matrices.png`. Both detectors miss roughly half the anomaly points and raise 1,250–1,902 false alarms — the cost of flagging part of very long labelled windows.
-### 6.2 Precision–recall curves
-| Method | Average precision |
-|---|---|
-| RandomForest | **0.2986** |
-| IsolationForest | 0.2278 |
-| Rolling z-score | 0.1247 |
-Chart: `outputs/figures/precision_recall_curves.png`. All three curves sit far below 1.0 at every recall level: there is no threshold that gives both high precision and high recall on these windows.
-### 6.3 Event-level recall (labelled windows in the test half)
-Full table: `outputs/tables/event_recall.csv`. A window counts as detected if at least one point inside it is flagged.
-| Series / window | Points in test | IsolationForest flagged | RandomForest flagged |
+| Machine temperature | 2013-12-10 06:25 | 2013-12-12 05:35 | 567 |
+| Machine temperature | 2013-12-15 17:50 | 2013-12-17 17:00 | 567 |
+| Machine temperature | 2014-01-27 14:20 | 2014-01-29 13:30 | 567 |
+| Machine temperature | 2014-02-07 14:55 | 2014-02-09 14:05 | 567 |
+| EC2 CPU | 2014-02-18 16:02 | 2014-02-19 08:42 | 201 |
+| EC2 CPU | 2014-02-24 10:17 | 2014-02-25 02:57 | 201 |
+
+- **Label balance:** 2,670 anomaly points (9.99%) vs 24,057 normal points (90.01%). Per series: machine temperature 2,268 anomalies (9.99%), EC2 402 anomalies (9.97%).
+- **First differences:** machine temperature mean 0.001, std 1.076, max abs 19.881; EC2 mean −0.004, std 5.078, max abs 30.276.
+- **Daily mean, machine temperature:** the first anomaly window is visible in the daily means — 10 Dec 2013 drops to 56.95 after 72.46 on 9 Dec, then 93.55 on 11 Dec (first 10 days: 80.27, 82.44, 83.30, 71.99, 85.84, 86.55, 77.90, 72.46, 56.95, 93.55).
+- **Files in this folder:** `ec2_cpu_utilization_5f5533.csv`, `machine_temperature_system_failure.csv`, `anomaly_windows.csv`.
+
+![Machine temperature over time](figures/fig01_machine_temperature_over_time.png)
+
+![EC2 CPU utilisation over time](figures/fig02_ec2_cpu_utilisation_over_time.png)
+
+![Value distribution by series](figures/fig03_value_distribution_by_series.png)
+
+![Machine temperature daily mean](figures/fig04_machine_temperature_daily_mean.png)
+
+## 7. Results
+
+Test set: 13,375 rows — 12,040 normal, 1,335 anomaly (9.98%). All metrics below are on the **anomaly class** unless stated otherwise.
+
+### Detector comparison (test set)
+
+| Model | Accuracy | Precision | Recall | Anomaly F1 | Avg precision |
+|---|---:|---:|---:|---:|---:|
+| **RandomForest** | 0.8518 | 0.3218 | 0.4375 | **0.3708** | 0.2754 |
+| IsolationForest | 0.8076 | 0.2690 | 0.5401 | 0.3592 | 0.2394 |
+| Rolling z-score | 0.8899 | 0.1297 | 0.0180 | 0.0316 | 0.1244 |
+| Dummy (always normal) | 0.9002 | 0.0000 | 0.0000 | 0.0000 | 0.0998 |
+
+Read the table in the right order: **F1 is the headline, accuracy is not.** The dummy has the highest accuracy (0.9002) and an F1 of 0.0 — it detects nothing. RandomForest is the best detector by anomaly F1 (0.3708), narrowly ahead of IsolationForest (0.3592), which has higher recall (0.5401) but lower precision (0.2690). The rolling z-score is effectively useless (F1 0.0316).
+
+### Confusion matrices (test set, [[TN, FP], [FN, TP]])
+
+| Model | TN | FP | FN | TP |
+|---|---:|---:|---:|---:|
+| RandomForest | 10,809 | 1,231 | 751 | 584 |
+| IsolationForest | 10,081 | 1,959 | 614 | 721 |
+| Rolling z-score | 11,879 | 161 | 1,311 | 24 |
+
+RandomForest catches 584 of 1,335 anomaly points (43.75%) at the cost of 1,231 false alarms among 12,040 normal points. IsolationForest catches more (721) but raises 1,959 false alarms. The z-score detector is conservative to a fault: only 161 false alarms, but only 24 true detections.
+
+### RandomForest classification report (test set)
+
+| Class | Precision | Recall | F1 | Support |
+|---|---:|---:|---:|---:|
+| 0 (normal) | 0.9350 | 0.8978 | 0.9160 | 12,040 |
+| 1 (anomaly) | 0.3218 | 0.4375 | 0.3708 | 1,335 |
+| Macro avg | 0.6284 | 0.6676 | 0.6434 | 13,375 |
+| Weighted avg | 0.8738 | 0.8518 | 0.8616 | 13,375 |
+
+### Per-series test results
+
+| Series | Model | Precision | Recall | F1 |
+|---|---|---:|---:|---:|
+| Machine temperature | RandomForest | 0.3218 | 0.5150 | 0.3961 |
+| Machine temperature | IsolationForest | 0.5447 | 0.4894 | 0.5156 |
+| EC2 CPU | RandomForest | 0.0000 | 0.0000 | **0.0000** |
+| EC2 CPU | IsolationForest | 0.0999 | 0.8259 | 0.1783 |
+
+The headline F1 hides a split: RandomForest's anomaly detections come entirely from the machine-temperature series — on EC2 test rows it flags **no anomaly point at all** (F1 0.0). IsolationForest is the only detector that finds EC2 anomalies (recall 0.8259), though at low precision (0.0999).
+
+### Event-level recall (windows in the test set)
+
+A window counts as detected if at least one point inside it is flagged. Only 3 of the 6 windows fall in the test half (the split is chronological per series).
+
+| Window | Points in test | RF flagged | ISO flagged | RF detected | ISO detected |
+|---|---|---:|---:|---:|---|---|
+| 2014-01-27 machine temperature | 567 | 234 | 48 | Yes | Yes |
+| 2014-02-07 machine temperature | 567 | 350 | 507 | Yes | Yes |
+| 2014-02-24 EC2 CPU | 201 | 0 | 166 | No | Yes |
+
+**Event recall: RandomForest 2 / 3, IsolationForest 3 / 3.**
+
+### Feature importance (RandomForest)
+
+| Feature | Importance |
+|---|---:|
+| roll1d_std | 0.4207 |
+| roll1d_mean | 0.3050 |
+| roll1h_mean | 0.1144 |
+| value | 0.0700 |
+| roll1h_range | 0.0379 |
+| roll1h_std | 0.0295 |
+| dev_from_median | 0.0154 |
+| abs_diff1 | 0.0042 |
+| diff1 | 0.0029 |
+
+The 1-day rolling statistics dominate (roll1d_std 0.4207 + roll1d_mean 0.3050 = 0.7257 of total importance): anomalies here show up as sustained level/volatility shifts over a day, not as single-point jumps — consistent with the z-score detector's failure.
+
+![Precision-recall curves, test set](figures/fig05_precision_recall_curves.png)
+
+![RandomForest feature importance](figures/fig06_randomforest_feature_importance.png)
+
+## 8. Validation
+
+- **Time-series cross-validation (RandomForest, train only):** `TimeSeriesSplit` with 3 folds, scored by F1: folds **[0.6393, 0.0, 0.1807]**, mean **0.2733**.
+- **Train/test gap:** CV mean F1 0.2733 vs test anomaly F1 0.3708 — a gap of **+0.0975 in favour of the test set**. The model does **not** overfit in the usual sense (test beats the CV mean); the honest reading is the opposite problem — the CV folds are unstable, with one fold scoring F1 0.0 and another 0.6393. Which anomalies fall into a given fold dominates the score, because the labelled windows are few (6) and long.
+- **Over/underfit verdict: underfit / ceiling-limited, not overfit.** No detector reaches high F1; the best test F1 is 0.3708 and the notebook's quality gate verdict is "ceiling-limited" (best F1 below 0.95). The ceiling comes from the labelling: windows last 16–47 hours and every point inside a window is labelled anomalous, including ordinary readings, so point-wise precision and recall stay modest for any detector. The model is limited by the label definition and by the small number of distinct anomaly events, not by memorising the training data.
+- **The dummy comparison (accuracy trap, stated plainly):** Dummy (always normal) test accuracy **0.9002** > RandomForest test accuracy **0.8518**, while dummy anomaly F1 is 0.0 and dummy anomaly recall is 0.0. Accuracy rewards doing nothing on this data; F1 on the anomaly class is the only honest headline, and it is 0.3708 — modest.
+- **Leakage check:** all features are trailing (past-only) windows; the split is chronological per series; the z-score threshold (3.857) is computed on train only. No future information leaks into any row.
+
+## 9. Final Prediction Demo + Verdict
+
+The final notebook cell runs the best detector (RandomForest, test anomaly F1 0.3708) on the first 3 held-out test rows, taken in order, with the true label next to each:
+
+| Row | Predicted | True | Verdict |
 |---|---|---|---|
-| Machine temp, 27–29 Jan 2014 | 567 | 60 — detected | 255 — detected |
-| Machine temp, 7–9 Feb 2014 | 567 | 452 — detected | 366 — detected |
-| EC2 CPU, 24–25 Feb 2014 | 201 | 141 — detected | 0 — **missed** |
-**IsolationForest event recall 3/3 (1.000); RandomForest event recall 2/3 (0.667).** Point-level scores understate the detectors: the unsupervised method finds every labelled event, including the EC2 spike window the supervised model misses entirely — the RandomForest learned mostly from the machine-temperature drop (the larger series) and does not transfer to short EC2 spikes.
-### 6.4 Feature importance (RandomForest)
-Full table: `outputs/tables/feature_importance.csv`. Chart: `outputs/figures/feature_importance.png`.
-| Rank | Feature | Importance |
-|---|---|---|
-| 1 | 1-day rolling std | 0.4133 |
-| 2 | 1-day rolling mean | 0.3101 |
-| 3 | 1-hour rolling mean | 0.1204 |
-| 4 | Raw value | 0.0679 |
-| 5 | 1-hour rolling range | 0.0355 |
-The 1-day rolling spread and level dominate — the detectors key on a sustained change in level and spread, not on single-point jumps (first-difference importance is under 0.01). Chart: `outputs/figures/iso_score_distribution.png` shows anomaly scores separate only partially by true label.
----
-## 7. Graphs and tables
-All files are generated by running the notebook. Figures are PNG (150 dpi); tables are CSV.
-### Figures — `outputs/figures/` (19 files)
-| File | Content |
-|---|---|
-| `eda05_anomaly_share.png` | Labelled anomaly share per series |
-| `eda07_machine_temp_hist.png` | Machine temperature value distribution |
-| `eda08_ec2_hist.png` | EC2 CPU value distribution |
-| `eda10_machine_daily_mean.png` | Machine temperature daily mean |
-| `eda11_ec2_daily_mean.png` | EC2 CPU daily mean |
-| `eda12_machine_rolling.png` | Machine temperature with 1-day rolling mean |
-| `eda16_machine_hourly.png` | Machine temperature mean by hour of day |
-| `eda17_ec2_hourly.png` | EC2 CPU mean by hour of day |
-| `eda18_weekday_means.png` | Mean value by day of week |
-| `eda19_value_by_flag.png` | Value distribution by labelled flag |
-| `eda20_correlation_heatmap.png` | Correlation of value, change, spread and flag |
-| `eda23_machine_daily_max.png` | Machine temperature daily max |
-| `eda24_abs_diff_hist.png` | Absolute first-difference distribution |
-| `eda27_anomaly_by_month.png` | Labelled anomaly points per month |
-| `eda29_lag_scatter.png` | Lag-1 scatter per series |
-| `confusion_matrices.png` | Confusion matrices, IsolationForest and RandomForest |
-| `feature_importance.png` | RandomForest feature importance |
-| `iso_score_distribution.png` | IsolationForest score by true label |
-| `precision_recall_curves.png` | Precision–recall curves for all three detectors |
-### Tables — `outputs/tables/` (21 files)
-| File | Content |
-|---|---|
-| `eda04_value_describe.csv` | Value summary by series |
-| `eda05_anomaly_counts.csv` | Labelled anomaly counts and shares |
-| `eda06_missing_values.csv` | Missing values per column |
-| `eda09_time_coverage.csv` | Time coverage per series |
-| `eda13_anomaly_windows.csv` | Labelled windows with durations |
-| `eda14_value_by_anomaly.csv` | Value stats by labelled flag |
-| `eda16_machine_hourly.csv` | Machine temperature mean by hour |
-| `eda17_ec2_hourly.csv` | EC2 CPU mean by hour |
-| `eda18_weekday_means.csv` | Mean value by day of week |
-| `eda20_correlation_matrix.csv` | Correlation matrix |
-| `eda22_monthly_means.csv` | Monthly mean values |
-| `eda25_abs_diff_by_anomaly.csv` | First-difference stats by flag |
-| `eda26_abs_z_by_anomaly.csv` | Rolling |z| stats by flag |
-| `eda27_anomaly_by_month.csv` | Labelled anomaly points per month |
-| `eda28_value_quantiles.csv` | Value quantiles per series |
-| `eda30_summary.csv` | EDA summary table |
-| `engineered_features.csv` | All 26,705 engineered rows with 9 features |
-| `event_recall.csv` | Event-level detection per test-half window |
-| `feature_importance.csv` | RandomForest feature importance |
-| `model_comparison.csv` | Accuracy, precision, recall, F1 per method + baseline |
-| `pr_auc.csv` | Average precision per method |
-### Other files in this folder
-| File | Content |
-|---|---|
-| `time-series-anomaly-detection.ipynb` | **The notebook** — 40 code cells, 0 markdown cells, executed, no errors |
-| `data/machine_temperature_system_failure.csv` | Machine temperature series (22,695 rows) |
-| `data/ec2_cpu_utilization_5f5533.csv` | EC2 CPU utilisation series (4,032 rows) |
-| `data/anomaly_windows.csv` | The 6 labelled anomaly windows |
-| `REPORT.md` | This report |
-| `README.md` | Short README with how to run and the results table |
----
-## 8. Limitations
-1. **Point accuracy misleads.** The always-normal baseline has the highest accuracy (0.9000) and detects nothing. Judge the detectors on anomaly precision/recall and event recall, not accuracy.
-2. **Long labelled windows inflate the anomaly share.** Each window lasts 16–47 hours, so ~10% of all points are labelled anomalous; point-level recall mostly measures how much of each window a detector flags, not whether it found the event.
-3. **Only two series, one split.** Results come from a single chronological 50/50 split of two series. A different split or a different series would give different numbers; no cross-validation across series is possible with two series.
-4. **The z-score detector adapts to the fault.** Its 1-day baseline absorbs the sustained temperature drop, which is why its recall is 0.0180. A shorter window or a frozen baseline would behave differently.
-5. **The supervised model does not transfer across series.** RandomForest misses the only EC2 window in the test half (0 of 201 points flagged) after learning mostly from the larger machine-temperature series.
-6. **Labels are windows, not points.** Every point inside a window is labelled anomalous, including hours of ordinary readings at the window edges, so even a perfect detector scores imperfect point-level precision.
-7. **Not a monitoring tool.** This is a learning / portfolio notebook. It must not be used to monitor real machines or cloud servers, or to make operational decisions.
----
-## 9. How to run
-```bash
-# 1. Go to this folder
-cd 53-time-series-anomaly-detection
-# 2. Use the project Python environment (pandas, matplotlib, scikit-learn)
-~/workspace/venv_nb/bin/python -m nbconvert --to notebook --execute \
-time-series-anomaly-detection.ipynb \
---output time-series-anomaly-detection.ipynb \
---ExecutePreprocessor.timeout=1200
-```
-The notebook reads the two CSVs and `data/anomaly_windows.csv` (shipped in this folder). Running it regenerates all files under `outputs/figures/` and `outputs/tables/`. Runtime is a few minutes.
----
+| 1 | normal | normal | CORRECT |
+| 2 | normal | normal | CORRECT |
+| 3 | normal | normal | CORRECT |
+
+**Result: 3 / 3 correct.**
+
+**Honest verdict on the demo:** all three sampled rows were normal, so the demo shows the detector correctly leaving normal rows alone — it does **not** demonstrate an anomaly catch. The detector's real anomaly performance is its test recall of 0.4375 (584 of 1,335 anomaly points) and its event recall of 2 of 3 test windows. A 3-row demo on a 90%-normal test set is expected to be all-normal; the demo is a smoke test of the prediction path, not evidence of detection quality.
+
+## 10. Future Plan
+
+1. **Fix the label definition before chasing a better model.** Score detectors against window-onset or event-level labels (first flagged point vs window start) instead of labelling every point in a 16–47 h window anomalous; the current labelling caps point-wise F1 for any method.
+2. **Use the unsupervised detector where the supervised one fails.** IsolationForest is the only method that detects EC2 anomalies (recall 0.8259); an ensemble or a per-series detector choice would beat either model alone on this data.
+3. **Tune the decision threshold.** RandomForest's 0.5 default threshold was never tuned; a precision-recall trade-off sweep on the validation folds could trade some of the 1,231 false alarms for recall, or vice versa, depending on the cost of a missed failure vs a false alarm.
+4. **Add sequence models.** The 1-day rolling features dominate importance, which suggests the signal is sequential; an LSTM autoencoder or a forecasting-residual detector (predict the next value, flag large residuals) is the natural next step — but it must be judged on the same anomaly-F1 and event-recall metrics, not on accuracy.
+5. **More anomaly events.** Six windows is a small evaluation base — one fold of the time-series CV scored F1 0.0. More labelled series, or labelled windows from additional NAB series, would stabilise validation.
+6. **Per-series normalisation.** The two series live on different scales (temperature mean 85.93, CPU mean 43.11); standardising features per series before a single joint model may help the EC2 side, where RandomForest currently scores F1 0.0.
+
+## 11. References
+
+- Numenta Anomaly Benchmark (NAB) — stated in the notebook as the origin of the two series (machine temperature with a system failure; EC2 CPU utilisation) and their labelled anomaly windows.
+- scikit-learn documentation — `RandomForestClassifier`, `IsolationForest`, `DummyClassifier`, `TimeSeriesSplit`, `cross_val_score`, and the precision/recall/F1 and average-precision metrics used throughout.
+- Project notebook: `53-time-series-anomaly-detection-github.ipynb` (34 code cells, executed, outputs stored).
+- Project data files: `ec2_cpu_utilization_5f5533.csv`, `machine_temperature_system_failure.csv`, `anomaly_windows.csv`.
+- Results file: `results_summary.csv` (written by the notebook; all headline numbers in this report match it exactly).
+
+## 12. Reproducibility
+
+- **Environment:** Python 3 with pandas, numpy, matplotlib, seaborn, scikit-learn.
+- **Notebook:** `53-time-series-anomaly-detection-github.ipynb` — 34 code cells, 0 markdown cells, 0 comments, 0 error outputs; run top to bottom in order. The last cell is the final prediction demo (3 / 3 correct, all rows normal).
+- **Seeds:** `random_state=42` for both RandomForest (300 trees) and IsolationForest (200 trees); no other randomness.
+- **Data:** place `ec2_cpu_utilization_5f5533.csv`, `machine_temperature_system_failure.csv`, and `anomaly_windows.csv` in the same folder as the notebook (the loader also checks `../input/`). No other inputs are needed.
+- **Deterministic steps:** trailing rolling features only; chronological midpoint split per series; z-score threshold (3.857) from the 99th percentile of |z| on train; IsolationForest contamination set to the train anomaly rate (0.0998).
+- **Outputs:** `results_summary.csv` is regenerated by the notebook (cell 31) and contains the four models' accuracy, precision, recall, F1, average precision, and the RandomForest CV score (0.2733). Figures in `figures/` are the PNG outputs stored in the executed notebook.
+- **Headline numbers to check against:** RandomForest anomaly F1 0.3708, accuracy 0.8518, precision 0.3218, recall 0.4375, average precision 0.2754, CV F1 0.2733; Dummy accuracy 0.9002, anomaly F1 0.0.

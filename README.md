@@ -1,40 +1,67 @@
-# Time-Series Anomaly Detection — Numenta Anomaly Benchmark (NAB)
-An ML notebook, with a full 30-cell EDA,
-anomaly detection on two real labelled series and honest point-level and event-level evaluation.
-- **Dataset:** Numenta Anomaly Benchmark — machine temperature with a system failure (22,695 rows) + EC2 CPU utilisation (4,032 rows), 5-minute spacing, 6 labelled anomaly windows (2,670 points, 9.99%)
-- **Notebook:** `time-series-anomaly-detection.ipynb` (40 code cells, 0 markdown cells, executed, no errors)
-- **Full report:** `REPORT.md`
-## Results (verified, chronological test set n=13,353, 1,335 anomaly points, seed 42)
-The best detector is the supervised RandomForest (F1 0.3874); the unsupervised IsolationForest is close (F1 0.3357); the rolling z-score detector fails (F1 0.0315).
-| Method | Accuracy | Precision (anomaly) | Recall (anomaly) | F1 (anomaly) | Avg precision |
-|---|---|---|---|---|---|
-| RandomForest | 0.8529 | 0.3319 | 0.4652 | **0.3874** | 0.2986 |
-| IsolationForest | 0.8065 | 0.2556 | 0.4891 | 0.3357 | 0.2278 |
-| Rolling z-score | 0.8895 | 0.1270 | 0.0180 | 0.0315 | 0.1247 |
-| Majority baseline (always normal) | 0.9000 | 0.0000 | 0.0000 | 0.0000 | — |
-Event recall on the 3 labelled windows in the test half: IsolationForest 3/3, RandomForest 2/3 (it misses the EC2 spike window entirely). Confusion matrix, test set: IsolationForest [[10116, 1902], [682, 653]]; RandomForest [[10768, 1250], [714, 621]].
-**Read plainly:** accuracy misleads here — the always-normal baseline scores the highest accuracy (0.9000) while detecting nothing. The honest headline is a modest F1 of 0.39, and the z-score detector's 1-day baseline adapts to the long failure windows, which is why its recall is only 0.0180 — see `REPORT.md` §5 and §8.
-## Graphs
-![Anomaly share](outputs/figures/eda05_anomaly_share.png)
-![Value by flag](outputs/figures/eda19_value_by_flag.png)
-![Confusion matrices](outputs/figures/confusion_matrices.png)
-![Feature importance](outputs/figures/feature_importance.png)
-![Precision-recall curves](outputs/figures/precision_recall_curves.png)
-![Anomaly score distribution](outputs/figures/iso_score_distribution.png)
-## What's inside
-- `time-series-anomaly-detection.ipynb` — clean notebook: 40 code cells only (0 markdown cells), 30 EDA code cells (EDA 1–EDA 30),
-rolling feature engineering, IsolationForest, rolling z-score and RandomForest detectors, point-level and event-level evaluation
-- `data/machine_temperature_system_failure.csv` — machine temperature series (22,695 rows)
-- `data/ec2_cpu_utilization_5f5533.csv` — EC2 CPU utilisation series (4,032 rows)
-- `data/anomaly_windows.csv` — the 6 labelled anomaly windows
-- `outputs/figures/` — 19 PNG charts
-- `outputs/tables/` — 21 CSV tables (model comparison, event recall, feature importance, …)
-## How to run
-```bash
-cd 53-time-series-anomaly-detection
-~/workspace/venv_nb/bin/python -m nbconvert --to notebook --execute \
-time-series-anomaly-detection.ipynb \
---output time-series-anomaly-detection.ipynb \
---ExecutePreprocessor.timeout=1200
-```
-Runs in a few minutes and regenerates `outputs/figures/` and `outputs/tables/`.
+# Time-Series Anomaly Detection
+
+Detecting anomalies in real 5-minute telemetry — machine temperature with a known system failure and EC2 CPU utilisation — using labelled anomaly windows as ground truth.
+
+## Headline result (honest)
+
+| Model | Anomaly F1 | Precision | Recall | Avg precision |
+|---|---:|---:|---:|---:|
+| **RandomForest** | **0.3708** | 0.3218 | 0.4375 | 0.2754 |
+| IsolationForest | 0.3592 | 0.2690 | 0.5401 | 0.2394 |
+| Rolling z-score | 0.0316 | 0.1297 | 0.0180 | 0.1244 |
+| Dummy (always normal) | 0.0000 | 0.0000 | 0.0000 | 0.0998 |
+
+**The headline metric is anomaly F1, not accuracy — and 0.3708 is a modest score, reported as such.** Accuracy is misleading here: the dummy classifier that always predicts "normal" scores the highest accuracy of all (0.9002, vs 0.8518 for the best detector) because 90.02% of test rows are normal, while detecting zero anomalies. The real result is that RandomForest finds 584 of 1,335 labelled anomaly points and detects 2 of the 3 anomaly windows in the test set.
+
+## What is in this repo
+
+- `53-time-series-anomaly-detection-github.ipynb` — the full executed notebook (34 code cells, outputs stored). Trailing rolling features, chronological train/test split, four detectors compared, time-series cross-validation, and a final prediction demo.
+- `REPORT.md` — full report: gap, innovation, methodology, dataset, results, validation, prediction demo, future plan, references, reproducibility.
+- `figures/` — the six plots from the notebook.
+- Data files (in the same folder as the notebook when running it): `ec2_cpu_utilization_5f5533.csv`, `machine_temperature_system_failure.csv`, `anomaly_windows.csv`.
+
+## Data
+
+Two real series at 5-minute spacing, 26,727 rows combined, 0 missing values:
+
+| Series | Rows | Date range | Anomalies |
+|---|---|---|---|
+| Machine temperature | 22,695 | 2013-12-02 to 2014-02-19 | 2,268 (9.99%) |
+| EC2 CPU utilisation | 4,032 | 2014-02-14 to 2014-02-28 | 402 (9.97%) |
+
+Six labelled anomaly windows (four machine-temperature windows of 567 points each, two EC2 windows of 201 points each) mark 2,670 anomaly points — 9.99% of all rows.
+
+## Method
+
+1. Nine trailing (past-only) rolling features per row — 1-hour and 1-day rolling mean/std, first difference, deviation from the 1-hour median, 1-hour range — so no future information leaks into any row.
+2. Chronological split at each series' midpoint: train 13,374 rows, test 13,375 rows (1,335 anomaly points each).
+3. Four detectors on the same test set: RandomForest (300 trees, `class_weight="balanced"`), IsolationForest (200 trees, contamination 0.0998), rolling z-score threshold (3.857), and an always-normal dummy baseline.
+4. Validation with `TimeSeriesSplit` (3 folds) on train, scored by F1.
+
+## Results in brief
+
+- **RandomForest is the best detector by anomaly F1: 0.3708** (test set, 13,375 rows). Time-series CV F1: 0.2733 (folds 0.6393, 0.0, 0.1807) — test beats the CV mean, so the verdict is ceiling-limited/underfit, not overfit.
+- **IsolationForest** has the highest anomaly recall (0.5401, 721 of 1,335 points) and is the only detector that finds EC2 anomalies (recall 0.8259 on EC2 test rows, where RandomForest scores F1 0.0). It also detects all 3 test windows (event recall 3/3 vs RandomForest 2/3).
+- **Rolling z-score** is effectively useless: F1 0.0316, recall 0.0180 — single-point deviations do not characterise these failures.
+- **Why the ceiling is low:** the windows last 16–47 hours and every point inside one is labelled anomalous, including ordinary readings, which caps point-wise F1 for any detector.
+- **Feature importance:** the 1-day rolling statistics dominate — `roll1d_std` 0.4207 and `roll1d_mean` 0.3050 together carry 0.7257 of total importance. Anomalies here are sustained level/volatility shifts, not single-point jumps.
+
+![Machine temperature over time](figures/fig01_machine_temperature_over_time.png)
+
+![EC2 CPU utilisation over time](figures/fig02_ec2_cpu_utilisation_over_time.png)
+
+![Value distribution by series](figures/fig03_value_distribution_by_series.png)
+
+![Machine temperature daily mean](figures/fig04_machine_temperature_daily_mean.png)
+
+![Precision-recall curves, test set](figures/fig05_precision_recall_curves.png)
+
+![RandomForest feature importance](figures/fig06_randomforest_feature_importance.png)
+
+## Final prediction demo
+
+The notebook's last cell runs the best detector on the first 3 held-out test rows: **3 / 3 correct** — but all three sampled rows were normal, so the demo only shows normal rows being left alone. It does not demonstrate an anomaly catch; the detector's anomaly recall is 0.4375.
+
+## Reproducibility
+
+Python 3, pandas, numpy, matplotlib, seaborn, scikit-learn. `random_state=42` for both forests. Run the notebook top to bottom with the three CSV files in the same folder; `results_summary.csv` is regenerated by the notebook. All numbers above match `results_summary.csv` and the notebook's stored outputs exactly.

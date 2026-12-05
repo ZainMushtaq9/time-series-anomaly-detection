@@ -126,7 +126,7 @@ The headline F1 hides a split: RandomForest's anomaly detections come entirely f
 A window counts as detected if at least one point inside it is flagged. Only 3 of the 6 windows fall in the test half (the split is chronological per series).
 
 | Window | Points in test | RF flagged | ISO flagged | RF detected | ISO detected |
-|---|---|---:|---:|---:|---|---|
+|---|---|---:|---:|---:|---|
 | 2014-01-27 machine temperature | 567 | 234 | 48 | Yes | Yes |
 | 2014-02-07 machine temperature | 567 | 350 | 507 | Yes | Yes |
 | 2014-02-24 EC2 CPU | 201 | 0 | 166 | No | Yes |
